@@ -1,117 +1,156 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/FortAwesome/Font-Awesome/6.x/svgs/solid/satellite-dish.svg" width="80" height="80" style="filter: drop-shadow(0 0 10px #00e5ff);" />
 
-  # ⚡ 4WD Mecanum Robot &middot; ESP32-S3
+<img src="assets/readme/banner.svg" alt="Mechabot: a 4WD mecanum rover on an ESP32-S3 with compass heading hold and a built-in web controller" width="100%"/>
 
-  **Next-Gen Omni-Directional Mobility System with Magnetic Heading Stabilization**  
-  *Fully self-hosted Web UI &middot; Compass-Assisted Drive &middot; 8-Way Strafe*
+<br/>
 
-  <p align="center">
-    <img src="https://img.shields.io/badge/Board-ESP32--S3-7b61ff?style=for-the-badge&logo=espressif" />
-    <img src="https://img.shields.io/badge/Sensor-HMC5983-00e5ff?style=for-the-badge&logo=nodedotjs" />
-    <img src="https://img.shields.io/badge/UI-Glassmorphism-ff3d71?style=for-the-badge&logo=css3" />
-    <img src="https://img.shields.io/badge/Build-PlatformIO-ffffff?style=for-the-badge&logo=platformio" />
-  </p>
+<img src="https://img.shields.io/badge/MCU-ESP32--S3-D98A3D?style=for-the-badge&labelColor=0F1F33&logo=espressif&logoColor=white" alt="ESP32-S3"/>
+<img src="https://img.shields.io/badge/Compass-HMC5983-D98A3D?style=for-the-badge&labelColor=0F1F33" alt="HMC5983"/>
+<img src="https://img.shields.io/badge/Build-PlatformIO-D98A3D?style=for-the-badge&labelColor=0F1F33&logo=platformio&logoColor=white" alt="PlatformIO"/>
+<img src="https://img.shields.io/badge/Framework-Arduino-D98A3D?style=for-the-badge&labelColor=0F1F33&logo=arduino&logoColor=white" alt="Arduino"/>
+<img src="https://img.shields.io/badge/License-MIT-A9B7C9?style=for-the-badge&labelColor=0F1F33" alt="MIT licence"/>
+
+**[Features](#-features) · [How it works](#-how-it-works) · [Hardware](#-hardware--pinout) · [Getting started](#-getting-started) · [Controls](#-driving-it) · [HTTP API](#-http-api)**
+
 </div>
 
-<br />
-
-> **Welcome to the future of robotics.** This project transforms an ESP32-S3 hardware platform into an advanced, omni-directional rover. By bridging dual L298N motor drivers equipped with mecanum wheels and an HMC5983 magnetometer, the rover achieves absolute heading control and lateral agility, managed entirely from an embedded, blazing-fast neon Web HUD.
-
 ---
 
-## ✨ System Features
+## ◆ What it is
 
-- 🏎️ **Omni-Directional Drive**: 8-way mecanum mobility. Forward, backward, spin, pure lateral strafe, and 45° diagonal gliding.
-- 🧭 **Magnetic Heading Lock**: An integrated HMC5983 compass acts as an IMU, dynamically applying proportional (P-control) feedback at 50Hz to keep the robot flawlessly straight, negating motor imperfections and wheel slippage.
-- 🎯 **Precise Angle Execution**: Command exact relative rotations (e.g., +90°, -45°) via an interactive circular UI dial. The rover rotates and automatically halts precisely on the target vector.
-- 🛜 **Embedded WiFi AP & Server**: No bridges. No latency. The ESP32-S3 broadcasts its own high-speed `4WD-Car` hotspot and serves the UI directly via `ESPAsyncWebServer`.
-- 🌌 **Neon Glassmorphism UI**: Beautiful, dark-themed responsive app interface accessible from any mobile browser, featuring an animated 360° Compass HUD and D-Pad.
+Mechabot is a four-wheel mecanum rover built on an **ESP32-S3**. The board runs its own Wi-Fi hotspot and serves a touch controller page, so a phone is all you need to drive it. An **HMC5983** compass feeds a 50 Hz heading loop that keeps the rover pointing the same way while it strafes, and the rover can also turn by an exact number of degrees and stop on target.
 
-<br />
+## ✦ Features
 
-## 🧠 Architecture Overview
+| | |
+| :-- | :-- |
+| **Omni-directional drive** | Mecanum X kinematics mix forward, sideways and rotation into four wheel speeds, so it can drive, strafe, move diagonally and spin on the spot. |
+| **Compass heading hold** | While translating with no rotation input, a P-controller (Kp 0.02, output limited to ±0.5) corrects drift towards the locked heading. Any manual rotation re-locks the heading. |
+| **Precise turns** | `/turn_angle` rotates by a relative angle and stops within ±2°, slowing down as it gets close. |
+| **Compass calibration** | An 8-second spin records the magnetometer's min/max and applies hard-iron offsets. |
+| **Self-hosted controller** | The ESP32-S3 opens the `4WD-Car` access point and serves the web app from `ESPAsyncWebServer`. No bridge, router or app install needed. |
+| **Twin-joystick web app** | Left stick translates, right stick rotates, with a live compass HUD, power slider and emergency stop. |
 
-The system strictly decouples high-level web interactions from critical control loops. The `loop()` executes real-time 50Hz P-Control for magnetic stabilization, while `AsyncWebServer` handles asynchronous REST inputs from the Web-App.
+## ⚙ How it works
 
 ```mermaid
-graph TD
-    UI[📱 Mobile Web App 192.168.4.1] -->|REST Commands| ESP
-    UI -.->|JSON Polling 300ms| ESP
-    
-    subgraph ESP32-S3 Firmware
-    ESP[🌐 AsyncWebServer] -->|State Mutator| Core[⚙️ Drive State Machine]
-    Core -->|Target Heading| Control[🧮 50Hz P-Controller]
-    Control -->|PWM / DIR| Motors[⚡ Motor Drivers]
-    Sensors[🧭 HMC5983 Compass] -->|I2C Heading| Control
+flowchart LR
+    Phone["📱 Phone browser<br/>http://192.168.4.1"] -- "/vector, checked every 50 ms<br/>and sent when the sticks change" --> Web
+    Phone -. "/heading poll every 150 ms" .-> Web
+    subgraph ESP["ESP32-S3 firmware"]
+        Web["ESPAsyncWebServer"] --> State["Drive state<br/>vector · turn · calibrate"]
+        State --> Loop["50 Hz control loop<br/>heading P-control"]
+        Compass["HMC5983 over I²C"] --> Loop
+        Loop --> Mix["Mecanum mixer<br/>+ normalise"]
     end
-    
-    Motors -->|L298N #1| L(⬅️ Left Wheels)
-    Motors -->|L298N #2| R(➡️ Right Wheels)
+    Mix -- "PWM 1 kHz, 8-bit" --> Drivers["2× L298N"] --> Wheels["FL · FR · RL · RR"]
 ```
 
-<br />
-
-## ⚙️ Hardware Matrix & Pinout
-
-### MCU & Sensors
-| Component | ESP32-S3 Pin | Notes |
-| :--- | :--- | :--- |
-| **HMC5983 SDA** | `GPIO 1` | I2C Data |
-| **HMC5983 SCL** | `GPIO 2` | I2C Clock |
-
-### Motor Control Layout
-The system uses **two L298N Motor Drivers** grouped by side to power four mecanum wheels.
-
-> **Mecanum Configuration (Top View)**  
-> ↖️ `FL` &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; `FR` ↗️  
-> ↙️ `RL` &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; `RR` ↘️  
-> *(Roller angles must form an internal 'X' pattern when viewed from above)*
-
 <details>
-<summary><b>View Detailed Pinout for L298N #1 (Left Side)</b></summary>
+<summary><b>Mecanum mixing used in the firmware</b></summary>
 
-| Motor | IN A | IN B | PWM (EN) | ESP32-S3 Channels |
-| :--- | :--- | :--- | :--- | :--- |
-| **Front-Left (FL)** | `GPIO 4` | `GPIO 5` | **`GPIO 15`** | `LEDC CH 0` |
-| **Rear-Left (RL)** | `GPIO 7` | `GPIO 6` | **`GPIO 16`** | `LEDC CH 1` |
+```text
+FL = vy + vx + wz        FR = vy − vx − wz
+RL = vy − vx + wz        RR = vy + vx − wz
+```
+
+The four values are scaled down together if any exceeds 1, then multiplied by the speed setting (PWM duty, 0 to 255).
+Seen from above, the rollers should form an **X** pattern.
+
 </details>
 
-<details>
-<summary><b>View Detailed Pinout for L298N #2 (Right Side)</b></summary>
+## ⌁ Hardware & pinout
 
-| Motor | IN A | IN B | PWM (EN) | ESP32-S3 Channels |
-| :--- | :--- | :--- | :--- | :--- |
-| **Front-Right (FR)** | `GPIO 17` | `GPIO 18` | **`GPIO 10`** | `LEDC CH 2` |
-| **Rear-Right (RR)** | `GPIO 8` | `GPIO 9` | **`GPIO 11`** | `LEDC CH 3` |
+| Part | Notes |
+| :-- | :-- |
+| ESP32-S3 DevKitC-1 | `esp32-s3-devkitc-1`, Arduino framework |
+| 2× L298N motor driver | One per side, each driving two motors |
+| 4× DC motor with mecanum wheel | Rollers in an X pattern |
+| HMC5983 compass | I²C on SDA `GPIO 1`, SCL `GPIO 2` |
+
+<details>
+<summary><b>Motor pins (LEDC PWM, 1 kHz, 8-bit)</b></summary>
+
+| Motor | IN A | IN B | EN (PWM) | LEDC channel | Driver |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| Front-left (FL) | `GPIO 4` | `GPIO 5` | `GPIO 15` | 0 | L298N #1 (left) |
+| Rear-left (RL) | `GPIO 7` | `GPIO 6` | `GPIO 16` | 1 | L298N #1 (left) |
+| Front-right (FR) | `GPIO 17` | `GPIO 18` | `GPIO 10` | 2 | L298N #2 (right) |
+| Rear-right (RR) | `GPIO 8` | `GPIO 9` | `GPIO 11` | 3 | L298N #2 (right) |
+
 </details>
 
-<br />
+## ▶ Getting started
 
-## 🚀 Ignition sequence (Getting Started)
-
-1. **Clone & Open**: Open the project folder in VS Code with the PlatformIO extension.
-2. **Build & Flash**: Ensure your ESP32-S3 is connected.
+1. Open the folder in VS Code with the **PlatformIO** extension.
+2. Connect the ESP32-S3 and flash it:
    ```bash
    pio run -t upload
+   pio device monitor -b 115200   # optional: see the AP and IP printout
    ```
-3. **Connect to Uplink**: 
-   - Connect your smartphone/PC Wifi to `4WD-Car` (No password required).
-   - Open a browser and navigate to `http://192.168.4.1`
+3. Join the **`4WD-Car`** Wi-Fi network from your phone or laptop (it has no password).
+4. Open **http://192.168.4.1** in the browser.
+5. Tap **Calibrate Compass** once and let the rover spin for about 8 seconds before relying on heading hold.
 
-<br />
+Libraries (fetched by PlatformIO): `AsyncTCP`, `ESPAsyncWebServer`, `Adafruit Unified Sensor`, `Adafruit HMC5883 Unified`.
 
-## 🕹️ HUD Terminal Guide
+## 🕹 Driving it
 
-Upon loading the Web UI, you have access to four primary control panels:
+| Control | What it does |
+| :-- | :-- |
+| **Translate** stick (left) | Forward, back, sideways and diagonal movement |
+| **Rotation** stick (right) | Spin left or right |
+| **Compass HUD** | Live heading and mode, with a *NOT CALIBRATED* badge until calibration runs |
+| **PA-Lock** | Turns compass heading hold on or off |
+| **Cruise** | Keeps the last translation running after you let go of the left stick |
+| **Calibrate Compass** | Starts the 8-second calibration spin |
+| **Reactor Output** | Speed limit slider, PWM 80 to 255 |
+| **E-STOP** | Stops all motors immediately |
 
-1. **Compass Telemetry**: Displays absolute magnetic heading in real-time. Features an interactive toggle to turn off **Compass Assist** (allowing free driving without P-Control locking). Includes a **Calibration** sequencer to calculate hard-iron magnetic offsets.
-2. **Thrust Vectoring**: A slider to modulate the absolute PWM limit (80-255).
-3. **Mecanum D-Pad**: Multi-touch capable control grid for 8-axis movement (FWD, BWD, strafe sideways, dual-axis diagonals).
-4. **Precision Orientation**: Input precise rotational angles via the futuristic circular swipe-dial or quick-tap preset buttons to let the rover autonomously execute the maneuver.
+## ⇄ HTTP API
 
----
+All endpoints are `GET` on `http://192.168.4.1` and return JSON.
+
+| Endpoint | Parameters | Purpose |
+| :-- | :-- | :-- |
+| `/` | | Serves the controller page |
+| `/vector` | `vx`, `vy`, `wz` (−1 to 1), `speed` (0 to 255) | Sets the motion vector |
+| `/stop` | | Stops and re-locks the current heading |
+| `/turn_angle` | `angle` (degrees, + or −) | Precise relative turn (no button for it in the current UI) |
+| `/compass_toggle` | | Toggles compass heading hold |
+| `/heading` | | `{heading, compass, calibrated, mode}` where mode is `idle`, `driving`, `turning` or `calibrating` |
+| `/calibrate` | | Starts the 8-second hard-iron calibration |
+
+```bash
+curl "http://192.168.4.1/vector?vx=0.5&vy=0&wz=0&speed=180"   # strafe right
+curl "http://192.168.4.1/turn_angle?angle=90"                   # turn 90° and stop
+curl "http://192.168.4.1/stop"
+```
+
+## ▣ Project layout
+
+```text
+src/main.cpp            Wi-Fi AP, HTTP routes, 50 Hz control loop, calibration
+include/motor_control.h Pin map, LEDC PWM setup, mecanum mixer
+include/compass.h       HMC5983 reading, heading and hard-iron offsets
+include/web_ui.h        The controller page (HTML, CSS and JS in PROGMEM)
+include/ultrasonic.h    HC-SR04 helper (TRIG 12, ECHO 13), not used by main.cpp yet
+bridge/                 Older Flask + HC-05 Bluetooth bridge for a 2WD Arduino Uno car
+platformio.ini          ESP32-S3 build environment
+```
+
+<details>
+<summary><b>About <code>bridge/</code></b></summary>
+
+The `bridge/` folder is from an earlier 2WD version of the car that used an Arduino Uno with an HC-05 Bluetooth module. `server.py` runs on a laptop or Raspberry Pi, opens the HC-05 serial port and serves a web controller on port 5000. It needs `flask` and `pyserial` (see `bridge/requirements.txt`). The ESP32-S3 firmware above does not need it.
+
+</details>
+
+## License
+
+MIT, see [LICENSE](LICENSE).
 
 <div align="center">
-  <sub>Developed for the ESP32-S3 Platform | Powered by PlatformIO</sub>
+<br/>
+<a href="https://github.com/pxn-ai"><img src="assets/readme/footer.svg" alt="More projects by Pasan at pxn-ai.github.io and github.com/pxn-ai" width="100%"/></a>
 </div>
